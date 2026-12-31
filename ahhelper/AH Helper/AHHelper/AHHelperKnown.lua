@@ -1,5 +1,5 @@
 -------------------------------------------------------------------------------
--- AH Ledger: your characters' professions and known recipes, and the vendors
+-- AH Helper 1.0.0: your characters' professions and known recipes, and the vendors
 -- you've visited, for the item tooltips.
 --
 -- * Profession skill levels are saved for every character at login.
@@ -7,12 +7,16 @@
 --   (each profession once, and again after learning new recipes).
 -- * Vendor prices come from every vendor window you've opened with the addon on.
 --
--- Everything is saved in AHLedgerDB, which WoW shares across all characters on
+-- * Reagents, yields and cooldowns are saved too, when the game's own numbers differ
+--   from the recipe list that ships with the addon.
+--
+-- Everything is saved in AHHelperDB, which WoW shares across all characters on
 -- the same WoW account. Read only: nothing here buys, learns or clicks anything.
 -------------------------------------------------------------------------------
 
+local _, ns = ...
 local K = {}
-AHLedgerKnown = K
+ns.Known = K
 
 local GetItemInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
 local GetItemInfoInstant = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
@@ -25,14 +29,15 @@ local SUBCLASS_PROF = {
   [5] = "Cooking", [6] = "Alchemy", [7] = "First Aid", [8] = "Enchanting", [9] = "Fishing",
   [10] = "Jewelcrafting", [11] = "Inscription",
 }
+K.SUBCLASS_PROF = SUBCLASS_PROF
 local PROFESSIONS = {}
 for _, p in pairs(SUBCLASS_PROF) do PROFESSIONS[p] = true end
 for _, p in ipairs({ "Mining", "Herbalism", "Skinning" }) do PROFESSIONS[p] = true end
 
 local charKey
 local function chars()
-  AHLedgerDB.chars = AHLedgerDB.chars or {}
-  return AHLedgerDB.chars
+  AHHelperDB.chars = AHHelperDB.chars or {}
+  return AHHelperDB.chars
 end
 
 local function me()
@@ -118,6 +123,7 @@ local function scanTradeSkill()
       if r and r.learned and r.name then names[norm(r.name)] = true n = n + 1 end
     end
     if n > 0 then saveRecipes(prof, rank, max, names) end
+    if prof and prof ~= "" and prof ~= "UNKNOWN" then K.recordReagents(prof, ids) end
     return
   end
   -- Classic-style trade skill window
@@ -131,6 +137,46 @@ local function scanTradeSkill()
     end
     if n > 0 then saveRecipes(prof, rank, max, names) end
   end
+end
+
+-- Reagents, yield and cooldown of every recipe in the open window, straight from the game.
+-- Only recipes that are missing from the shipped list, or differ from it, are saved.
+local readDone = {}   -- profession -> number of recipes already read this session
+function K.recordReagents(prof, ids)
+  local T = C_TradeSkillUI
+  if not (T.GetRecipeSchematic and ns.Crafts) or readDone[prof] == #ids then return end
+  readDone[prof] = #ids
+  ns.run(function()
+    local fresh = 0
+    for _, id in ipairs(ids) do
+      local ok, s = pcall(T.GetRecipeSchematic, id, false)
+      if ok and type(s) == "table" and s.outputItemID and s.reagentSlotSchematics then
+        local reagents, usable = {}, true
+        for _, slot in ipairs(s.reagentSlotSchematics) do
+          local basic = slot.required ~= false and (slot.reagentType == nil or slot.reagentType == 1)
+          local r = slot.reagents and slot.reagents[1]
+          if basic and (slot.quantityRequired or 0) > 0 then
+            if r and r.itemID then reagents[#reagents + 1] = { r.itemID, slot.quantityRequired }
+            else usable = false end  -- paid with something that isn't an item
+          end
+        end
+        if usable and #reagents > 0 then
+          local cd = false
+          if T.GetRecipeCooldown then
+            local okC, left, daily, _, maxCharges = pcall(T.GetRecipeCooldown, id)
+            cd = okC and ((left or 0) > 0 or daily == true or (maxCharges or 0) > 0) or false
+          end
+          local yield = ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2
+          if ns.Crafts.learn(id, s.outputItemID, yield, cd, prof, reagents, s.name) then fresh = fresh + 1 end
+        end
+      end
+      ns.breathe()
+    end
+    if fresh > 0 then
+      ns.msg(("%s: saved %s that the built-in list didn't have or had differently."):format(prof,
+        ns.plural(fresh, "recipe")))
+    end
+  end)
 end
 
 -- Classic Enchanting uses the separate craft window
@@ -228,7 +274,7 @@ end
 local vendorIndex
 local function buildVendorIndex()
   vendorIndex = {}
-  for npcID, v in pairs(AHLedgerDB and AHLedgerDB.vendors or {}) do
+  for npcID, v in pairs(AHHelperDB and AHHelperDB.vendors or {}) do
     for _, it in ipairs(v.items or {}) do
       local item, price, stack, avail, other = it[1], it[2], it[3], it[4], it[5]
       if item and item > 0 and price and price > 0 and other ~= 1 then
@@ -242,6 +288,12 @@ local function buildVendorIndex()
     end
   end
 end
+-- Trade goods vendors stock these at fixed prices, so they count even before you've visited one.
+function K.standardVendorPrice(id)
+  local sv = AHHelperRecipes and AHHelperRecipes.sv
+  return sv and sv[id] or nil
+end
+
 K.rebuildVendors = function() vendorIndex = nil end
 
 -- The cheapest vendor you've seen selling this item for gold: {unit, name, zone, limited}
@@ -251,15 +303,15 @@ function K.vendorFor(id)
 end
 
 -------------------------------------------------------------------------------
--- /ahl recipes
+-- /ahh recipes
 -------------------------------------------------------------------------------
 
 function K.report()
   local keys = {}
   for key in pairs(chars()) do keys[#keys + 1] = key end
   table.sort(keys)
-  if #keys == 0 then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffAH Ledger:|r no characters saved yet.") return end
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffAH Ledger:|r professions on this account:")
+  if #keys == 0 then DEFAULT_CHAT_FRAME:AddMessage("|cff66dd88AH Helper:|r no characters saved yet.") return end
+  DEFAULT_CHAT_FRAME:AddMessage("|cff66dd88AH Helper:|r professions on this account:")
   for _, key in ipairs(keys) do
     local c = chars()[key]
     local parts = {}
@@ -291,7 +343,7 @@ local function later(fn)
   C_Timer.After(0.5, function() pending = nil fn() end)
 end
 ev:SetScript("OnEvent", function(_, event)
-  if not AHLedgerDB then return end
+  if not AHHelperDB then return end
   if event == "PLAYER_LOGIN" then
     charKey = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
     recordSkills()
@@ -302,7 +354,7 @@ ev:SetScript("OnEvent", function(_, event)
   elseif event == "CRAFT_SHOW" or event == "CRAFT_UPDATE" then
     later(scanCraft)
   elseif event == "MERCHANT_SHOW" then
-    C_Timer.After(1, function() vendorIndex = nil end)  -- AHLedger.lua saves the vendor first
+    C_Timer.After(1, function() vendorIndex = nil end)  -- AHHelper.lua saves the vendor first
   else
     later(scanTradeSkill)
   end

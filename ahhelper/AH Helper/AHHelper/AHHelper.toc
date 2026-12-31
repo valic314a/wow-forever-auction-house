@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: AH Helper
+## Notes: Auction prices, trends, crafting profit, vendor prices and known recipes, all from what you see in the game. Nothing to run outside WoW. Click Scan AH at the auction house to refresh prices.
+## Author: Sir
+## Version: 1.0.0
+## SavedVariables: AHHelperDB
+
+AHHelperRecipes.lua
+AHHelperUtil.lua
+AHHelperPrices.lua
+AHHelperKnown.lua
+AHHelperCrafts.lua
+AHHelper.lua
+AHHelperMarket.lua
