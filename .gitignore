@@ -1,0 +1,17 @@
+# .gitignore version 1.0.0
+# Secrets
+.env
+*.env
+# Local data
+data/
+addon_data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+SavedVariables/
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

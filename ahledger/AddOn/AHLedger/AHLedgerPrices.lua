@@ -1,0 +1,2 @@
+-- AH Ledger prices from the AI server. This placeholder is replaced by the sync tool
+-- (option 1 or 7) with real prices; type /reload in game afterwards to load them.
